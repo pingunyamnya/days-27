@@ -14,7 +14,7 @@ HTML + CSS + JavaScript만으로 실행되며 별도 패키지 설치가 필요�
 ## 2. 폴더 구조
 
 ```text
-my-life-2027-full/
+days-27/
 ├── index.html
 ├── css/
 │   └── style.css
@@ -44,15 +44,12 @@ my-life-2027-full/
 - 이력서: 프로필과 성장 기록으로 이력서 초안 생성, 인쇄/PDF 저장
 - 설정: JSON 백업 다운로드 및 복원
 
-## 4. 데이터 저장 및 개인정보 안내
+## 4. 로그인 · 데이터 저장
 
-현재 버전은 **브라우저의 localStorage에 데이터를 저장하는 개인용 로컬 버전**입니다.
-같은 기기·같은 브라우저에서만 데이터가 보이며, 다른 기기와 자동 동기화되지 않습니다.
-브라우저 데이터 삭제, 시크릿 모드 종료, 기기 고장 등에 대비해 설정 메뉴에서 JSON 백업을 자주 내려받아 주세요.
-갤러리 사진도 브라우저 저장 공간을 사용하므로 용량이 큰 사진은 자동으로 축소해 저장합니다.
-
-localStorage는 암호화된 보안 저장소가 아닙니다. 공용 PC에서는 사용하지 말고, 민감한 개인정보나 신분증·금융정보 등은 저장하지 마세요.
-GitHub Pages에 배포하더라도 이 앱의 사용자 기록은 GitHub 저장소에 업로드되지 않습니다. 다만 GitHub Pages 주소를 아는 사람은 앱 화면에 접근할 수 있으므로, 로컬 브라우저 기록을 다른 사람과 공유하지 않도록 기기를 보호해야 합니다.
+- 사이트를 열면 **로그인 화면**이 먼저 나오고, 로그인해야만 다이어리가 보입니다. 앱에는 회원가입 버튼이 없습니다.
+- 기록은 Supabase `days27_app_state` 테이블에 저장되며 RLS 정책으로 **본인 계정만** 읽고 쓸 수 있습니다. 이 브라우저의 localStorage에는 빠른 로딩용 사본만 둡니다.
+- 로그아웃하면 이 기기에 남은 사본이 지워집니다(클라우드 기록은 그대로).
+- GitHub Pages 자체는 공개 사이트라 화면 코드(HTML/JS)는 누구나 볼 수 있지만, 기록 데이터는 로그인 없이는 받을 수 없습니다.
 
 ## 5. GitHub Pages 배포
 
@@ -64,11 +61,14 @@ GitHub Pages에 배포하더라도 이 앱의 사용자 기록은 GitHub 저장�
 
 이 버전은 순수 정적 HTML이므로 Actions 빌드나 Node 설치가 필요하지 않습니다.
 
-## 6. Supabase 연동 메모
+## 6. Supabase 설정 (한 번만)
 
-`supabase/migrations/202612100001_initial_core.sql`은 추후 이메일 로그인, 사용자별 데이터 분리, 비공개 스토리지로 확장할 때 사용할 초기 스키마 참고본입니다.
-현재 배포본의 화면은 Supabase에 연결되어 있지 않습니다. 따라서 현재 상태를 “로그인/클라우드 동기화 완료”로 간주하면 안 됩니다.
-실제 멀티 디바이스 동기화와 계정 인증을 켜려면 별도 연동 코드, Auth 설정, RLS 정책 검증, 비공개 Storage 연결 및 실제 테스트가 필요합니다. Supabase의 `service_role` 키를 브라우저 코드나 GitHub 저장소에 넣지 마세요.
+1. SQL Editor에서 `supabase/migrations/202612100001_days27_initial_core.sql`을 실행합니다.
+2. Authentication → Users → **Add user**로 내 계정을 만듭니다(Auto Confirm 체크).
+3. Authentication → Sign In / Providers에서 **Allow new users to sign up을 끕니다.** 이걸 꺼야 다른 사람이 계정을 만들 수 없습니다.
+4. Authentication → URL Configuration의 Site URL을 `https://pingunyamnya.github.io/days-27/`로 설정합니다.
+
+`js/supabase-config.js`에는 공개용 publishable 키만 넣으세요. `service_role`/secret 키는 절대 넣지 마세요.
 
 ## 7. 이미지 에셋 호출 예시
 

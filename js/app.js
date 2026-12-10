@@ -1,4 +1,4 @@
-/* MY LIFE 2027 · Vanilla JS · browser-local personal journal */
+/* MY LIFE 2027 · Vanilla JS · Supabase 로그인 필수 + localStorage 캐시 개인 다이어리 */
 (() => {
   const $ = (s, root=document) => root.querySelector(s);
   const $$ = (s, root=document) => [...root.querySelectorAll(s)];
@@ -11,7 +11,75 @@
   const seed={projects:[],tasks:[{id:'t1',title:'2027년 나의 목표 정리하기',done:false,priority:'high',due:'2027-01-01'},{id:'t2',title:'올해 도전할 자격증 조사하기',done:false,priority:'normal',due:'2027-01-03'},{id:'t3',title:'월간 예산 계획 세우기',done:true,priority:'normal',due:'2027-01-01'},{id:'t4',title:'나에게 응원 편지 쓰기',done:false,priority:'low',due:'2027-01-04'}],diaries:[],career:[],money:[],trips:[],photos:[],ddays:[],profile:{name:'나의 작은 우주',job:'',email:'',intro:''}};
   let data=load(); let page='dashboard'; let selectedDate='2027-01-01'; let calMonth=new Date(2027,0,1); let currentMood='😻'; let dialogHandler=null;
   function load(){try{return {...structuredClone(seed),...JSON.parse(localStorage.getItem(STORE)||'{}')}}catch{return structuredClone(seed)}}
-  function save(){localStorage.setItem(STORE,JSON.stringify(data));updateTodoCount()}
+  function save(){localStorage.setItem(STORE,JSON.stringify(data));setMeta({localUpdatedAt:new Date().toISOString()});updateTodoCount();schedulePush()}
+
+  /* ---------- Supabase 클라우드 동기화 (테이블 접두어 days27_) ---------- */
+  const CFG=window.DAYS27_SUPABASE||{};
+  const STATE_TABLE=CFG.stateTable||'days27_app_state', PROFILE_TABLE=CFG.profileTable||'days27_profiles';
+  const META=STORE+'-sync-meta';
+  let sb=null, session=null, pushTimer=null, syncing=null, cloudState='local';
+  const ts=v=>v?new Date(v).getTime():0;
+  function meta(){try{return JSON.parse(localStorage.getItem(META)||'{}')}catch{return {}}}
+  function setMeta(p){localStorage.setItem(META,JSON.stringify({...meta(),...p}))}
+  function setCloud(s){cloudState=s;const t={local:'로컬 모드',off:'오프라인',ok:'동기화됨',syncing:'동기화 중…',error:'동기화 오류'}[s]||s;const el=$('#cloudText');if(el)el.textContent=session&&s==='local'?'로그인됨':t;const pill=$('#cloudPill');if(pill)pill.dataset.state=s}
+  function initCloud(){
+    if(!window.supabase?.createClient||!CFG.url||!CFG.publishableKey){setCloud('off');loginMsg('서버에 연결할 수 없어요. 인터넷 연결을 확인하고 새로고침해 주세요.');return}
+    sb=window.supabase.createClient(CFG.url,CFG.publishableKey,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true,storageKey:'days27-auth'}});
+    sb.auth.onAuthStateChange((event,s)=>{const before=session?.user?.id;session=s;
+      if(!s){lockApp();setCloud('local');return}
+      unlockApp();
+      // Supabase 콜백 안에서 바로 await 하지 않도록 다음 틱에서 동기화
+      if(s.user.id!==before)setTimeout(()=>syncNow(),0);
+      if(page==='settings')render()});
+  }
+  function schedulePush(){if(!sb||!session)return;clearTimeout(pushTimer);pushTimer=setTimeout(()=>pushCloud(),1500)}
+  async function pushCloud(manual=false){
+    if(!sb||!session)return;clearTimeout(pushTimer);pushTimer=null;setCloud('syncing');
+    try{const now=new Date().toISOString(),uidv=session.user.id;
+      const {error}=await sb.from(STATE_TABLE).upsert({user_id:uidv,data,client_updated_at:meta().localUpdatedAt||now},{onConflict:'user_id'});
+      if(error)throw error;
+      await sb.from(PROFILE_TABLE).upsert({id:uidv,email:session.user.email,nickname:data.profile?.name||'나의 작은 우주'},{onConflict:'id'});
+      setMeta({lastSync:now});setCloud('ok');if(manual)toast('클라우드에 저장했어요 ☁')}
+    catch(err){console.error(err);setCloud('error');toast('클라우드 저장 실패: '+(err.message||err))}
+    if(page==='settings')render();
+  }
+  function applyRemote(remote){const now=new Date().toISOString();data={...structuredClone(seed),...(remote||{})};localStorage.setItem(STORE,JSON.stringify(data));setMeta({localUpdatedAt:now,lastSync:now});setCloud('ok');render();toast('클라우드 기록을 불러왔어요 ☁')}
+  function syncNow(manual=false){if(!syncing)syncing=doSync(manual).finally(()=>{syncing=null});return syncing}
+  async function doSync(manual){
+    if(!sb||!session)return;
+    if(pushTimer)await pushCloud();
+    setCloud('syncing');
+    const {data:row,error}=await sb.from(STATE_TABLE).select('data,client_updated_at,updated_at').eq('user_id',session.user.id).maybeSingle();
+    if(error){console.error(error);setCloud('error');toast('클라우드 불러오기 실패: '+error.message);return}
+    const m=meta();
+    if(!row){await pushCloud();toast('이 기기의 기록을 클라우드에 처음 저장했어요 ☁');return}
+    const remoteChanged=!m.lastSync||ts(row.client_updated_at||row.updated_at)>ts(m.lastSync);
+    const localChanged=!m.lastSync||ts(m.localUpdatedAt)>ts(m.lastSync);
+    if(remoteChanged&&localChanged){
+      if(confirm('이 기기와 클라우드에 서로 다른 기록이 있어요.\n\n[확인] 클라우드 기록으로 바꾸기\n[취소] 이 기기의 기록을 클라우드에 올리기'))applyRemote(row.data);else await pushCloud(true);
+    }else if(remoteChanged)applyRemote(row.data);
+    else if(localChanged)await pushCloud(manual);
+    else{setCloud('ok');if(manual)toast('이미 최신 상태예요.')}
+  }
+  function loginMsg(t){const el=$('#loginMsg');if(el)el.textContent=t||''}
+  function lockApp(){document.body.classList.add('locked');$('#itemDialog')?.open&&$('#itemDialog').close()}
+  function unlockApp(){document.body.classList.remove('locked');loginMsg('');render()}
+  async function authSubmit(email,password){
+    if(!sb){loginMsg('서버에 연결할 수 없어요. 새로고침해 주세요.');return}
+    if(!email||!password){loginMsg('이메일과 비밀번호를 입력해 주세요.');return}
+    const b=$('#loginBtn');b.disabled=true;loginMsg('');
+    const {error}=await sb.auth.signInWithPassword({email,password});
+    b.disabled=false;
+    if(error){loginMsg('이메일 또는 비밀번호가 맞지 않아요.');return}
+    $('#loginForm').reset();toast('어서 와요 ♡');
+  }
+  async function logout(){if(!sb)return;if(pushTimer)await pushCloud();await sb.auth.signOut();session=null;localStorage.removeItem(STORE);localStorage.removeItem(META);data=structuredClone(seed);lockApp();setCloud('local');toast('로그아웃했어요. 기록은 클라우드에 안전하게 있어요.')}
+  function cloudPanel(){
+    const m=meta();
+    if(!sb)return `<div class="settings-row"><div><b>클라우드 동기화</b><small>Supabase에 연결하지 못했어요. 인터넷 연결 또는 js/supabase-config.js 설정을 확인해 주세요.</small></div><span>⚠</span></div>`;
+    if(!session)return '';
+    return `<div class="settings-row"><div><b>클라우드 동기화 · 로그인됨</b><small>${escapeHtml(session.user.email||'')} · 마지막 동기화 ${m.lastSync?new Date(m.lastSync).toLocaleString('ko-KR'):'없음'}</small></div><span>☁</span></div><div class="settings-row"><div><b>지금 동기화</b><small>기록은 저장할 때 자동으로 업로드돼요. 다른 기기에서 쓴 기록을 바로 받으려면 눌러 주세요.</small></div><div class="row-actions">${btn('동기화','cloud-sync','btn primary small')}${btn('로그아웃','cloud-logout','btn ghost small')}</div></div>`;
+  }
   function toast(msg){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),2300)}
   function updateTodoCount(){$('#todoCount').textContent=data.tasks.filter(x=>!x.done).length}
   function headerDate(){$('#todayText').textContent=today.toLocaleDateString('ko-KR',{year:'numeric',month:'long',day:'numeric',weekday:'short'})}
@@ -38,7 +106,7 @@
   function travel(){return `${pageTitle('MY JOURNEY','여행 플래너','떠나고 싶은 곳과 여행 일정을 미리 계획해요.',btn('＋ 여행 추가','add-trip'))}<div class="panel"><div class="panel-title"><b>나의 여행 버킷리스트</b><small>${data.trips.length} TRIPS</small></div>${data.trips.length?data.trips.map(x=>`<div class="travel-card"><div class="travel-cover">${x.emoji||'✈️'}</div><div class="row-main"><b>${escapeHtml(x.title)}</b><small>${escapeHtml(x.place||'장소 미정')} · ${pretty(x.date)}</small>${x.note?`<small>${escapeHtml(x.note)}</small>`:''}</div><button class="icon-action" data-action="delete-record" data-kind="trips" data-id="${x.id}">삭제</button></div>`).join(''):empty('가장 먼저 떠오르는 여행지를 저장해 보세요.')}</div><div class="panel" style="margin-top:14px"><div class="panel-title"><b>여행 준비 체크</b></div><div class="feature-grid"><div class="feature-card"><span class="feature-emoji">🧳</span><b>준비물 체크</b><small>여권, 예약, 짐 목록을 확인해요.</small></div><div class="feature-card"><span class="feature-emoji">📍</span><b>가고 싶은 장소</b><small>맛집과 명소를 메모해요.</small></div><div class="feature-card"><span class="feature-emoji">📸</span><b>여행 추억</b><small>사진은 갤러리에 모아보세요.</small></div></div></div>`}
   function gallery(){return `${pageTitle('MY MEMORIES','나의 갤러리','소중한 순간의 사진을 브라우저에 보관해요.',btn('＋ 사진 추가','add-photo'))}<div class="panel"><div class="panel-title"><b>사진 보관함</b><small>${data.photos.length} PHOTOS · 이 기기 안에 저장</small></div>${data.photos.length?`<div class="gallery-grid">${data.photos.map(x=>`<div class="photo-card"><img src="${x.src}" alt="${escapeHtml(x.title)}"><div><b>${escapeHtml(x.title)}</b><small>${pretty(x.date)}</small><button class="text-btn" data-action="delete-record" data-kind="photos" data-id="${x.id}">사진 삭제</button></div></div>`).join('')}</div>`:empty('사진을 추가해 나만의 추억 앨범을 만들어 보세요.')}</div>`}
   function resume(){const p=data.profile;return `${pageTitle('MY STORY','이력서 & 포트폴리오','나의 소개와 성장 기록을 바탕으로 이력서 초안을 만들어요.',btn('인쇄 / PDF 저장','print-resume','btn ghost'))}<div class="panel" style="margin-bottom:14px"><div class="panel-title"><b>프로필 정보 수정</b><small>RESUME PROFILE</small></div><form id="profileForm"><label class="field-label">이름 / 닉네임</label><input class="input" name="name" value="${escapeHtml(p.name)}" placeholder="이름"><label class="field-label">희망 직무</label><input class="input" name="job" value="${escapeHtml(p.job)}" placeholder="예: 서비스 기획자"><label class="field-label">이메일</label><input class="input" name="email" value="${escapeHtml(p.email)}" placeholder="email@example.com"><label class="field-label">자기소개</label><textarea class="textarea" name="intro" placeholder="나를 소개하는 문장을 작성해 보세요.">${escapeHtml(p.intro)}</textarea><div class="form-actions"><button class="btn primary">프로필 저장</button></div></form></div><div class="resume-sheet" id="resumeSheet"><div class="eyebrow">CURRICULUM VITAE · 2027</div><h2>${escapeHtml(p.name||'이름을 입력해 주세요')}</h2><div class="resume-sub">${escapeHtml(p.job||'희망 직무')} · ${escapeHtml(p.email||'이메일')}</div><div class="resume-section"><h3>PROFILE</h3><p>${escapeHtml(p.intro||'프로필 정보에서 자기소개를 작성하면 여기에 표시됩니다.')}</p></div><div class="resume-section"><h3>EXPERIENCE & GROWTH</h3>${data.career.length?data.career.map(x=>`<p><b>${escapeHtml(x.title)}</b> · ${escapeHtml(x.org||x.type)} (${pretty(x.date)})<br>${escapeHtml(x.note||'')}</p>`).join(''):'<p>경력 및 학습 기록을 추가하면 여기에 표시됩니다.</p>'}</div><div class="resume-section"><h3>PERSONAL PROJECTS</h3><p>나의 프로젝트 경험과 포트폴리오 링크를 정리해 보세요.</p></div></div>`}
-  function settings(){return `${pageTitle('PREFERENCES','설정 & 백업','데이터를 안전하게 보관하고 나만의 공간을 관리해요.')}<div class="panel"><div class="panel-title"><b>내 프로필</b><small>PERSONAL SPACE</small></div><div class="settings-row"><div><b>표시 이름</b><small>${escapeHtml(data.profile.name)}</small></div>${btn('수정','go-resume','btn ghost small')}</div><div class="settings-row"><div><b>데이터 저장 위치</b><small>현재 브라우저의 로컬 저장소에 저장됩니다. 이 기기/브라우저에서만 확인할 수 있어요.</small></div><span>🔒</span></div><div class="settings-row"><div><b>데이터 내보내기</b><small>기록을 JSON 파일로 백업합니다.</small></div>${btn('백업 다운로드','export-data','btn primary small')}</div><div class="settings-row"><div><b>백업 가져오기</b><small>이전에 내려받은 MY LIFE 백업을 복원합니다.</small></div><label class="btn ghost small">파일 선택<input type="file" id="importFile" accept="application/json" hidden></label></div><div class="settings-row"><div><b>인쇄하기</b><small>현재 페이지를 인쇄하거나 PDF로 저장합니다.</small></div>${btn('인쇄','print-page','btn ghost small')}</div><div class="settings-row"><div><b>초기 샘플 데이터 복원</b><small>샘플 할 일 목록으로 되돌립니다. 기존 데이터는 삭제됩니다.</small></div>${btn('초기화','reset-data','btn danger small')}</div></div><div class="hero-card" style="margin-top:14px;min-height:125px"><div class="hero-copy"><div class="eyebrow">A LITTLE REMINDER</div><h2 style="font-size:18px">나의 기록은 나의 자산이에요. ♡</h2><p>정기적으로 백업 파일을 내려받아 안전하게 보관해 주세요.</p></div><img class="hero-art" src="img/stickers/purple-gift.png" alt="보라색 선물 상자"></div>`}
+  function settings(){return `${pageTitle('PREFERENCES','설정 & 백업','데이터를 안전하게 보관하고 나만의 공간을 관리해요.')}<div class="panel"><div class="panel-title"><b>내 프로필</b><small>PERSONAL SPACE</small></div><div class="settings-row"><div><b>표시 이름</b><small>${escapeHtml(data.profile.name)}</small></div>${btn('수정','go-resume','btn ghost small')}</div>${cloudPanel()}<div class="settings-row"><div><b>데이터 저장 위치</b><small>${session?'이 브라우저와 Supabase 클라우드(days27_app_state)에 함께 저장됩니다. 본인 계정으로만 읽을 수 있어요.':'현재 브라우저의 로컬 저장소에 저장됩니다. 로그인하면 클라우드에도 저장돼요.'}</small></div><span>🔒</span></div><div class="settings-row"><div><b>데이터 내보내기</b><small>기록을 JSON 파일로 백업합니다.</small></div>${btn('백업 다운로드','export-data','btn primary small')}</div><div class="settings-row"><div><b>백업 가져오기</b><small>이전에 내려받은 MY LIFE 백업을 복원합니다.</small></div><label class="btn ghost small">파일 선택<input type="file" id="importFile" accept="application/json" hidden></label></div><div class="settings-row"><div><b>인쇄하기</b><small>현재 페이지를 인쇄하거나 PDF로 저장합니다.</small></div>${btn('인쇄','print-page','btn ghost small')}</div><div class="settings-row"><div><b>초기 샘플 데이터 복원</b><small>샘플 할 일 목록으로 되돌립니다. 기존 데이터는 삭제됩니다.</small></div>${btn('초기화','reset-data','btn danger small')}</div></div><div class="hero-card" style="margin-top:14px;min-height:125px"><div class="hero-copy"><div class="eyebrow">A LITTLE REMINDER</div><h2 style="font-size:18px">나의 기록은 나의 자산이에요. ♡</h2><p>정기적으로 백업 파일을 내려받아 안전하게 보관해 주세요.</p></div><img class="hero-art" src="img/stickers/purple-gift.png" alt="보라색 선물 상자"></div>`}
   const renderers={dashboard,diary,tasks,career,money,travel,gallery,resume,settings};
   const labels={dashboard:'대시보드',diary:'나의 다이어리',tasks:'투두 & 프로젝트',career:'경력 & 학습',money:'수입 & 지출',travel:'여행 플래너',gallery:'나의 갤러리',resume:'이력서 & 포트폴리오',settings:'설정 & 백업'};
   function render(){ $('#pageContent').innerHTML=renderers[page]();$('#pageCrumb').textContent=labels[page];$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.page===page));updateTodoCount(); }
@@ -64,6 +132,7 @@
     if(a==='mood'){currentMood=b.dataset.mood;$$('.mood-btn').forEach(x=>x.classList.toggle('selected',x===b))}
     if(a==='edit-project'){const p=data.projects.find(x=>x.id===id);if(p){const next=prompt('현재 진행률을 입력하세요 (0~100)',p.progress||0);if(next!==null&&next.trim()!==''&&!Number.isNaN(Number(next))){p.progress=Math.max(0,Math.min(100,Number(next)));save();render();toast('프로젝트 진행률을 수정했어요.')}}}
     if(a==='delete-record'){if(confirm('이 기록을 삭제할까요?')){data[b.dataset.kind]=data[b.dataset.kind].filter(x=>x.id!==id);save();render();toast('삭제했어요.')}}
+    if(a==='cloud-sync')syncNow(true);if(a==='cloud-logout')logout();
     if(a==='print-resume'||a==='print-page')window.print();if(a==='export-data')exportData();if(a==='reset-data'&&confirm('저장된 모든 기록을 삭제하고 초기 샘플로 되돌릴까요?')){data=structuredClone(seed);save();render();toast('초기화했어요.')}
   });
   $('#pageContent').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target);
@@ -71,10 +140,19 @@
     if(e.target.id==='profileForm'){data.profile={...data.profile,name:f.get('name'),job:f.get('job'),email:f.get('email'),intro:f.get('intro')};save();render();toast('프로필을 저장했어요.')}
   });
   $('#pageContent').addEventListener('input',e=>{if(e.target.id==='taskSearch'||e.target.id==='taskFilter'){const q=($('#taskSearch')?.value||'').toLowerCase(),filter=$('#taskFilter')?.value||'all';const arr=data.tasks.filter(t=>t.title.toLowerCase().includes(q)&&(filter==='all'||(filter==='done'?t.done:!t.done)));$('#taskList').innerHTML=arr.map(taskLine).join('')||empty('검색 결과가 없어요.')}});
-  $('#itemForm').addEventListener('submit',async e=>{if(e.submitter?.value==='cancel'){e.preventDefault();$('#itemDialog').close();return;}e.preventDefault();const form=e.currentTarget,fd=new FormData(form),v={};for(const [k,val] of fd.entries())v[k]=val;if(dialogHandler)await dialogHandler(v);$('#itemDialog').close()});
+  const dlg=$('#itemDialog');
+  function closeDialog(){dialogHandler=null;dlg.close()}
+  // ×·취소 버튼: 폼 제출(필수 입력 검사)과 상관없이 바로 닫기
+  dlg.addEventListener('click',e=>{if(e.target.closest('[data-close-dialog]')||e.target===dlg)closeDialog()});
+  dlg.addEventListener('close',()=>$('#itemForm').reset());
+  $('#loginForm').addEventListener('submit',e=>{e.preventDefault();const f=new FormData(e.target);authSubmit(String(f.get('email')||'').trim(),String(f.get('password')||''))});
+  $('#itemForm').addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,fd=new FormData(form),v={};for(const [k,val] of fd.entries())v[k]=val;if(dialogHandler)await dialogHandler(v);closeDialog()});
   $('#quickAdd').addEventListener('click',addTask);$('#openMenu').addEventListener('click',()=>{$('#sidebar').classList.add('open');$('#scrim').classList.add('show')});$('#closeMenu').addEventListener('click',closeMenu);$('#scrim').addEventListener('click',closeMenu);
   function exportData(){const blob=new Blob([JSON.stringify({app:'MY LIFE 2027',version:1,exportedAt:new Date().toISOString(),data},null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`my-life-2027-backup-${iso(today)}.json`;a.click();URL.revokeObjectURL(url);toast('백업 파일을 다운로드했어요.')}
   // Import input is rendered in settings; bind globally because page content is re-rendered.
   document.addEventListener('change',e=>{if(e.target.id!=='importFile')return;const file=e.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=()=>{try{const parsed=JSON.parse(reader.result),incoming=parsed.data||parsed;if(!confirm('현재 기록을 백업 파일의 내용으로 바꿀까요?'))return;data={...structuredClone(seed),...incoming};save();render();toast('백업을 복원했어요.')}catch{toast('올바른 백업 파일이 아니에요.')}};reader.readAsText(file)});
-  headerDate();updateTodoCount();render();
+  $('#cloudPill').addEventListener('click',()=>go('settings'));
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&session)syncNow()});
+  window.addEventListener('pagehide',()=>{if(pushTimer)pushCloud()});
+  headerDate();updateTodoCount();render();initCloud();
 })();

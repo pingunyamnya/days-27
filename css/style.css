@@ -7,3 +7,24 @@
 body{background-image:url('../img/backgrounds/paper-texture.svg');background-attachment:fixed;background-size:600px 600px}
 .hero-card{background-image:linear-gradient(105deg,#3c2852eF,#75528ee8 72%,#9a79ade8),url('../img/backgrounds/lavender-waves.svg');background-size:cover;background-position:center}
 .mood-reference{display:block;width:min(100%,320px);height:auto;border-radius:10px;margin:0 0 9px;opacity:.9}
+/* Supabase cloud sync */
+.cloud-pill{border:1px solid var(--line);background:#fff;color:#89769a;border-radius:9px;padding:8px 11px;font-size:10px;white-space:nowrap}
+.cloud-pill[data-state=ok]{color:#5f8f72;border-color:#d6e8dc;background:#f4faf6}
+.cloud-pill[data-state=syncing]{color:#8866a4;background:#f5f0f8}
+.cloud-pill[data-state=error],.cloud-pill[data-state=off]{color:#b76c80;border-color:#f3d9e1;background:#fff5f7}
+.auth-form{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;padding:12px 3px 15px;border-bottom:1px solid #f1ebf4}
+.auth-actions{display:flex;gap:6px}
+@media(max-width:780px){.auth-form{grid-template-columns:1fr}.auth-actions{justify-content:flex-end}}
+@media(max-width:500px){.cloud-pill span{display:none}}
+
+/* 로그인 잠금 화면 */
+body.locked .app-shell{display:none}
+body:not(.locked) .login-gate{display:none}
+.login-gate{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:linear-gradient(160deg,#302044,#5a3d75 60%,#8a6aa3);z-index:100}
+.login-card{width:min(340px,100%);background:#fff;border-radius:18px;padding:30px 26px;display:grid;gap:10px;text-align:center;box-shadow:0 25px 80px #1f142c66}
+.login-card .brand-mark{margin:0 auto 4px}
+.login-title{font-size:18px;letter-spacing:2px;color:#4a3560}
+.login-sub{font-size:10px;color:#a397ad;margin-bottom:8px}
+.login-card .btn{padding:12px;margin-top:4px}
+.login-card .btn:disabled{opacity:.6;cursor:wait}
+.login-msg{min-height:14px;margin:0;font-size:10px;color:#b76c80}
